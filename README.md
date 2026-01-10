@@ -1,6 +1,6 @@
 # ip-thc (v1.0.0-stable)
 
-A fast, operator-friendly CLI for querying the **ip.thc.org** public intelligence API (dataset advertised as **~4.7B indexed domains**) to perform:
+A fast, operator-friendly CLI for querying the **ip.thc.org** public intelligence API (dataset advertised as **~5.14 Billion indexed domains**) to perform:
 
 * **Reverse DNS** lookups (IP → domains)
 * **Subdomain** enumeration (domain → subdomains)
