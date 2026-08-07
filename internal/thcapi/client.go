@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 )
 
 type ClientOptions struct {
@@ -41,74 +42,87 @@ func NewClient(opt ClientOptions) *Client {
 	}
 }
 
-func (c *Client) LookupReverseDNS(ctx context.Context, ip string, pageState string, limit int) ([]string, string, RateHeaders, error) {
+func (c *Client) LookupReverseDNS(ctx context.Context, ip string, pageState string, limit int) ([]ResultItem, string, RateHeaders, error) {
 	reqBody := ReverseDNSRequest{
 		IPAddress: ip,
 		PageState: pageState,
 		Limit:     limit,
 	}
-	var respBody ReverseDNSResponse
-
-	h, err := c.postJSON(ctx, "/lookup", reqBody, &respBody)
-	if err != nil {
-		return nil, "", RateHeaders{}, err
-	}
-
-	out := make([]string, 0, len(respBody.Domains))
-	for _, d := range respBody.Domains {
-		if strings.TrimSpace(d.Domain) == "" {
-			continue
+	var resp ReverseDNSResponse
+	return lookup(c, ctx, "/lookup", reqBody, &resp, func(r *ReverseDNSResponse) ([]ResultItem, string) {
+		items := make([]ResultItem, 0, len(r.Domains))
+		for _, d := range r.Domains {
+			item := ResultItem{
+				Domain:       strings.TrimSpace(d.Domain),
+				ApexDomain:   d.ApexDomain,
+				Country:      d.Country,
+				City:         d.City,
+				ASN:          d.ASN,
+				TLD:          d.TLD,
+				Organization: d.Organization,
+				LastSeenOn:   d.LastSeenOn,
+			}
+			if item.Domain == "" {
+				continue
+			}
+			items = append(items, item)
 		}
-		out = append(out, d.Domain)
-	}
-	return out, respBody.NextPageState, h, nil
+		return items, r.NextPageState
+	})
 }
 
-func (c *Client) LookupSubdomains(ctx context.Context, domain string, pageState string, limit int) ([]string, string, RateHeaders, error) {
+func (c *Client) LookupSubdomains(ctx context.Context, domain string, pageState string, limit int) ([]ResultItem, string, RateHeaders, error) {
 	reqBody := SubdomainRequest{
 		Domain:    domain,
 		PageState: pageState,
 		Limit:     limit,
 	}
-	var respBody SubdomainResponse
-
-	h, err := c.postJSON(ctx, "/lookup/subdomains", reqBody, &respBody)
-	if err != nil {
-		return nil, "", RateHeaders{}, err
-	}
-
-	out := make([]string, 0, len(respBody.Domains))
-	for _, d := range respBody.Domains {
-		if strings.TrimSpace(d.Domain) == "" {
-			continue
+	var resp SubdomainResponse
+	return lookup(c, ctx, "/lookup/subdomains", reqBody, &resp, func(r *SubdomainResponse) ([]ResultItem, string) {
+		items := make([]ResultItem, 0, len(r.Domains))
+		for _, d := range r.Domains {
+			item := ResultItem{
+				Domain:     strings.TrimSpace(d.Domain),
+				LastSeenOn: d.LastSeenOn,
+			}
+			if item.Domain == "" {
+				continue
+			}
+			items = append(items, item)
 		}
-		out = append(out, d.Domain)
-	}
-	return out, respBody.NextPageState, h, nil
+		return items, r.NextPageState
+	})
 }
 
-func (c *Client) LookupCNAME(ctx context.Context, targetDomain string, pageState string, limit int) ([]string, string, RateHeaders, error) {
+func (c *Client) LookupCNAME(ctx context.Context, targetDomain string, pageState string, limit int) ([]ResultItem, string, RateHeaders, error) {
 	reqBody := CNAMERequest{
 		TargetDomain: targetDomain,
 		PageState:    pageState,
 		Limit:        limit,
 	}
-	var respBody CNAMEResponse
+	var resp CNAMEResponse
+	return lookup(c, ctx, "/lookup/cnames", reqBody, &resp, func(r *CNAMEResponse) ([]ResultItem, string) {
+		items := make([]ResultItem, 0, len(r.Domains))
+		for _, d := range r.Domains {
+			item := ResultItem{Domain: strings.TrimSpace(d)}
+			if item.Domain == "" {
+				continue
+			}
+			items = append(items, item)
+		}
+		return items, r.NextPageState
+	})
+}
 
-	h, err := c.postJSON(ctx, "/lookup/cnames", reqBody, &respBody)
+// lookup is the shared reverse/subdomain/cname pipeline: POST a typed request,
+// decode the typed response, then convert via conv.
+func lookup[T any](c *Client, ctx context.Context, path string, req any, resp *T, conv func(*T) ([]ResultItem, string)) ([]ResultItem, string, RateHeaders, error) {
+	h, err := c.postJSON(ctx, path, req, resp)
 	if err != nil {
 		return nil, "", RateHeaders{}, err
 	}
-
-	out := make([]string, 0, len(respBody.Domains))
-	for _, d := range respBody.Domains {
-		d = strings.TrimSpace(d)
-		if d == "" {
-			continue
-		}
-		out = append(out, d)
-	}
-	return out, respBody.NextPageState, h, nil
+	items, next := conv(resp)
+	return items, next, h, nil
 }
 
 func (c *Client) postJSON(ctx context.Context, path string, req any, out any) (RateHeaders, error) {
@@ -141,24 +155,43 @@ func (c *Client) postJSON(ctx context.Context, path string, req any, out any) (R
 
 	h := parseRateHeaders(resp)
 
-	body, err := io.ReadAll(resp.Body)
-	if err != nil {
-		return h, fmt.Errorf("read response: %w", err)
-	}
-
+	// Debug needs the raw body; otherwise decode straight from the stream to
+	// avoid materializing the whole payload in memory.
 	if c.debug {
+		body, rerr := io.ReadAll(resp.Body)
+		if rerr != nil {
+			return h, fmt.Errorf("read response: %w", rerr)
+		}
 		c.dbg("[DBG] status=%d x-remaining=%d body=%s\n", resp.StatusCode, h.Remaining, truncate(body, 1200))
+		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+			return h, apiError(resp.StatusCode, body)
+		}
+		if err := json.Unmarshal(body, out); err != nil {
+			return h, fmt.Errorf("decode json: %w (body=%s)", err, truncate(body, 1200))
+		}
+		return h, nil
 	}
 
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return h, fmt.Errorf("api error: status=%d body=%s", resp.StatusCode, truncate(body, 1200))
+		body, rerr := io.ReadAll(io.LimitReader(resp.Body, 4<<10))
+		if rerr != nil {
+			return h, fmt.Errorf("read response: %w", rerr)
+		}
+		return h, apiError(resp.StatusCode, body)
 	}
 
-	if err := json.Unmarshal(body, out); err != nil {
-		return h, fmt.Errorf("decode json: %w (body=%s)", err, truncate(body, 1200))
+	if err := json.NewDecoder(resp.Body).Decode(out); err != nil {
+		return h, fmt.Errorf("decode json: %w", err)
 	}
-
 	return h, nil
+}
+
+func apiError(status int, body []byte) error {
+	msg := truncate(body, 1200)
+	if msg == "" {
+		return fmt.Errorf("api error: status=%d", status)
+	}
+	return fmt.Errorf("api error: status=%d body=%s", status, msg)
 }
 
 func parseRateHeaders(resp *http.Response) RateHeaders {
@@ -178,6 +211,22 @@ func parseRateHeaders(resp *http.Response) RateHeaders {
 		}
 	}
 	return h
+}
+
+// PauseDuration maps server-side rate guidance to a client-side pause.
+// A nearly-exhausted quota pauses briefly; an exhausted quota pauses longer.
+func PauseDuration(h RateHeaders) time.Duration {
+	if !h.RemainingValid {
+		return 0
+	}
+	switch {
+	case h.Remaining <= 0:
+		return 30 * time.Second
+	case h.Remaining < 5:
+		return 15 * time.Second
+	default:
+		return 0
+	}
 }
 
 func truncate(b []byte, max int) string {

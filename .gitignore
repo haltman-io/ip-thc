@@ -27,6 +27,9 @@ go.work.sum
 # env file
 .env
 
+# Built binary
+/ip-thc
+
 # Editor/IDE
 # .idea/
 # .vscode/

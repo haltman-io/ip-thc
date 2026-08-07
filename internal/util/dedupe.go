@@ -24,3 +24,7 @@ func (s *StringSet) Items() []string {
 	}
 	return out
 }
+
+func (s *StringSet) Len() int {
+	return len(s.m)
+}

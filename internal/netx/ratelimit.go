@@ -2,69 +2,38 @@ package netx
 
 import (
 	"context"
-	"time"
+	"math"
+
+	"golang.org/x/time/rate"
 )
 
-// RateLimiter is a conservative token-based limiter for CLI stability.
-// It paces *requests*, not responses, and is shared across workers.
+// RateLimiter is a token-bucket limiter built on golang.org/x/time/rate.
+// It paces *requests*, not responses, and is shared across workers. A burst
+// equal to the configured RPS lets a fresh run start immediately while the
+// steady-state rate stays exact — unlike a fixed ticker, sub-second RPS and
+// high RPS both work without a 1ms floor.
 type RateLimiter struct {
-	ticker *time.Ticker
-	ch     chan struct{}
-	stop   chan struct{}
+	limiter *rate.Limiter
 }
 
 func NewRateLimiter(rps float64) *RateLimiter {
 	if rps <= 0 {
 		rps = 1
 	}
-
-	interval := time.Duration(float64(time.Second) / rps)
-	if interval < time.Millisecond {
-		interval = time.Millisecond
+	burst := int(math.Ceil(rps))
+	if burst < 1 {
+		burst = 1
 	}
-
-	rl := &RateLimiter{
-		ticker: time.NewTicker(interval),
-		ch:     make(chan struct{}, 1),
-		stop:   make(chan struct{}),
+	return &RateLimiter{
+		limiter: rate.NewLimiter(rate.Limit(rps), burst),
 	}
-
-	// Allow the first request immediately.
-	rl.ch <- struct{}{}
-
-	go func() {
-		for {
-			select {
-			case <-rl.ticker.C:
-				select {
-				case rl.ch <- struct{}{}:
-				default:
-				}
-			case <-rl.stop:
-				return
-			}
-		}
-	}()
-
-	return rl
 }
 
+// Wait blocks until a token is available or ctx is done.
 func (r *RateLimiter) Wait(ctx context.Context) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-r.ch:
-		return nil
-	}
+	return r.limiter.Wait(ctx)
 }
 
-func (r *RateLimiter) Stop() {
-	select {
-	case <-r.stop:
-	default:
-		close(r.stop)
-	}
-	if r.ticker != nil {
-		r.ticker.Stop()
-	}
-}
+// Stop is a no-op: the limiter spawns no goroutines, so there is nothing to
+// tear down. Kept for API symmetry with the previous ticker implementation.
+func (r *RateLimiter) Stop() {}

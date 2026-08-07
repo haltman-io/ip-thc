@@ -3,6 +3,7 @@ package cli
 import (
 	"bufio"
 	"fmt"
+	"net"
 	"os"
 	"strings"
 
@@ -37,19 +38,50 @@ func CollectTargets(cfg Config) ([]string, error) {
 		all = append(all, lines...)
 	}
 
-	// Normalize + dedupe (stable order).
+	// Normalize + dedupe (stable order), validating per-mode constraints.
 	set := util.NewStringSet()
 	out := make([]string, 0, len(all))
 	for _, t := range all {
-		t = strings.TrimSpace(t)
-		if t == "" {
-			continue
+		norm, err := NormalizeTarget(t)
+		if err != nil {
+			return nil, err
 		}
-		if set.Add(t) {
-			out = append(out, t)
+		if cfg.Mode == ModeReverseDNS && net.ParseIP(norm) == nil {
+			return nil, fmt.Errorf("error: invalid IP address for --reverse-dns: %q", t)
+		}
+		if set.Add(norm) {
+			out = append(out, norm)
 		}
 	}
 	return out, nil
+}
+
+// NormalizeTarget strips schemes, paths and trailing junk, lowercases the
+// result, and rejects anything that is clearly not a host.
+func NormalizeTarget(s string) (string, error) {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return "", fmt.Errorf("error: empty target")
+	}
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	s = strings.TrimRight(s, "/")
+	s = strings.TrimSuffix(s, ".")
+	s = strings.ToLower(s)
+	if s == "" {
+		return "", fmt.Errorf("error: empty target after normalization: %q", s)
+	}
+	if strings.ContainsAny(s, " \t\r\n") {
+		return "", fmt.Errorf("error: invalid target %q: contains whitespace", s)
+	}
+	if strings.Contains(s, "/") {
+		return "", fmt.Errorf("error: invalid target %q: contains a path", s)
+	}
+	if strings.Contains(s, "://") {
+		return "", fmt.Errorf("error: invalid target %q: unsupported scheme", s)
+	}
+	return s, nil
 }
 
 func splitMulti(s string) []string {

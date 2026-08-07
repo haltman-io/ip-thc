@@ -2,10 +2,13 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"runtime"
 	"sort"
+	"strings"
 	"sync"
 	"time"
 
@@ -20,6 +23,8 @@ func Run(cfg cli.Config) int {
 		util.Eprintln(err.Error())
 		return 2
 	}
+
+	start := time.Now()
 
 	targets, err := cli.CollectTargets(cfg)
 	if err != nil {
@@ -42,6 +47,9 @@ func Run(cfg cli.Config) int {
 		NoProxyEnv:   cfg.NoProxy,
 		InsecureTLS:  cfg.InsecureTLS,
 		Timeout:      cfg.Timeout,
+		MaxRetries:   cfg.Retries,
+		MinBackoff:   500 * time.Millisecond,
+		MaxBackoff:   30 * time.Second,
 		Debug:        cfg.Debug,
 		DebugPrinter: util.Eprintf,
 	})
@@ -51,7 +59,7 @@ func Run(cfg cli.Config) int {
 	}
 
 	api := thcapi.NewClient(thcapi.ClientOptions{
-		BaseURL:    "https://ip.thc.org/api/v1",
+		BaseURL:    apiBaseURL(),
 		HTTP:       httpClient,
 		UserAgent:  cfg.UserAgent,
 		Debug:      cfg.Debug,
@@ -64,16 +72,38 @@ func Run(cfg cli.Config) int {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	type job struct{ target string }
-
-	jobs := make(chan job)
-	results := make(chan string, 4096)
-	errs := make(chan error, cfg.Threads)
-
 	workerCount := cfg.Threads
 	if workerCount < 1 {
 		workerCount = 1
 	}
+
+	// Per-target counters guarded by a mutex. No error channel is used: a
+	// bounded errs channel would deadlock once more than its capacity of
+	// targets failed (workers block sending, producer blocks on wg.Wait).
+	var (
+		mu       sync.Mutex
+		errCount int
+		okCount  int
+	)
+	reportErr := func(target string, e error) {
+		mu.Lock()
+		errCount++
+		mu.Unlock()
+		util.Eprintln(fmt.Sprintf("error: target %q: %v", target, e))
+	}
+	reportOK := func(target string) {
+		mu.Lock()
+		okCount++
+		mu.Unlock()
+		if cfg.Debug {
+			util.Eprintf("[DBG] done target=%q\n", target)
+		}
+	}
+
+	type job struct{ target string }
+
+	jobs := make(chan job, workerCount*2)
+	results := make(chan thcapi.ResultItem, 1024)
 
 	var wg sync.WaitGroup
 	for i := 0; i < workerCount; i++ {
@@ -85,7 +115,9 @@ func Run(cfg cli.Config) int {
 					util.Eprintf("[DBG] worker=%d target=%q\n", workerID, j.target)
 				}
 				if err := processTarget(ctx, cfg, api, limiter, j.target, results); err != nil {
-					errs <- fmt.Errorf("target %q: %w", j.target, err)
+					reportErr(j.target, err)
+				} else {
+					reportOK(j.target)
 				}
 			}
 		}(i + 1)
@@ -93,55 +125,101 @@ func Run(cfg cli.Config) int {
 
 	go func() {
 		for _, t := range targets {
-			jobs <- job{target: t}
+			select {
+			case jobs <- job{target: t}:
+			case <-ctx.Done():
+				return
+			}
 		}
 		close(jobs)
 
 		wg.Wait()
 		close(results)
-		close(errs)
 	}()
 
-	// Collect output only if user asked to save it.
-	var set *util.StringSet
+	// The main goroutine is the single results consumer: streaming stdout,
+	// with an in-memory set only when a sorted, deduped file is requested.
+	var fileItems map[string]thcapi.ResultItem
 	if cfg.Output != "" {
-		set = util.NewStringSet()
+		fileItems = make(map[string]thcapi.ResultItem)
 	}
 
-	for r := range results {
-		// Silent mode means: print only raw results (one per line). No additional formatting.
-		util.Println(r)
-		if set != nil {
-			set.Add(r)
+	resultCount := 0
+	if cfg.JSONL {
+		enc := json.NewEncoder(os.Stdout)
+		for it := range results {
+			if it.Domain == "" {
+				continue
+			}
+			if err := enc.Encode(it); err != nil {
+				// e.g. broken pipe (closed stdout); SIGPIPE usually kills us first.
+				util.Eprintln("error: failed to encode JSONL result: " + err.Error())
+				return 2
+			}
+			if fileItems != nil {
+				if _, ok := fileItems[it.Domain]; !ok {
+					fileItems[it.Domain] = it
+				}
+			}
+			resultCount++
+		}
+	} else {
+		for it := range results {
+			if it.Domain == "" {
+				continue
+			}
+			util.Println(it.Domain)
+			if fileItems != nil {
+				if _, ok := fileItems[it.Domain]; !ok {
+					fileItems[it.Domain] = it
+				}
+			}
+			resultCount++
 		}
 	}
 
-	var hadErr bool
-	for e := range errs {
-		if e == nil {
-			continue
-		}
-		hadErr = true
-		// Errors always go to STDERR.
-		util.Eprintln("error: " + e.Error())
-	}
-
-	if cfg.Output != "" && set != nil {
-		lines := set.Items()
-		sort.Strings(lines)
-		if err := util.WriteLinesFile(cfg.Output, lines); err != nil {
+	if cfg.Output != "" && fileItems != nil {
+		if err := writeOutputFile(cfg, fileItems); err != nil {
 			util.Eprintln("error: failed to write output file: " + err.Error())
 			return 2
 		}
 		if cfg.Debug {
-			util.Eprintf("[DBG] wrote %d unique results to %s\n", len(lines), cfg.Output)
+			util.Eprintf("[DBG] wrote %d unique results to %s\n", len(fileItems), cfg.Output)
 		}
 	}
 
-	if hadErr {
+	if !cfg.Silent {
+		util.Eprintf("[+] finished in %s | targets=%d ok=%d errors=%d results=%d\n",
+			time.Since(start).Round(time.Millisecond), len(targets), okCount, errCount, resultCount)
+	}
+
+	if errCount > 0 {
 		return 1
 	}
 	return 0
+}
+
+// writeOutputFile writes sorted + deduped results as plain domains or JSONL.
+func writeOutputFile(cfg cli.Config, items map[string]thcapi.ResultItem) error {
+	keys := make([]string, 0, len(items))
+	for k := range items {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	lines := make([]string, 0, len(keys))
+	for _, k := range keys {
+		if cfg.JSONL {
+			b, err := json.Marshal(items[k])
+			if err != nil {
+				return fmt.Errorf("marshal result %q: %w", k, err)
+			}
+			lines = append(lines, string(b))
+		} else {
+			lines = append(lines, k)
+		}
+	}
+	return util.WriteLinesFile(cfg.Output, lines)
 }
 
 func validateConfig(cfg cli.Config) error {
@@ -169,20 +247,17 @@ func processTarget(
 	api *thcapi.Client,
 	limiter *netx.RateLimiter,
 	target string,
-	out chan<- string,
+	out chan<- thcapi.ResultItem,
 ) error {
 	// Pagination:
 	// - First request uses page_state=""
 	// - Next requests use page_state=previous next_page_state
 	// - Stop when next_page_state == ""
 	pageState := ""
-	first := true
-
-	for {
-		if !first && !cfg.AllPages {
+	for page := 0; ; page++ {
+		if page > 0 && !cfg.AllPages {
 			return nil
 		}
-		first = false
 
 		// Global request pacing.
 		if err := limiter.Wait(ctx); err != nil {
@@ -190,19 +265,19 @@ func processTarget(
 		}
 
 		var (
-			items         []string
-			nextPageState string
-			hdr           thcapi.RateHeaders
-			err           error
+			items []thcapi.ResultItem
+			next  string
+			hdr   thcapi.RateHeaders
+			err   error
 		)
 
 		switch cfg.Mode {
 		case cli.ModeReverseDNS:
-			items, nextPageState, hdr, err = api.LookupReverseDNS(ctx, target, pageState, cfg.Limit)
+			items, next, hdr, err = api.LookupReverseDNS(ctx, target, pageState, cfg.Limit)
 		case cli.ModeSubdomain:
-			items, nextPageState, hdr, err = api.LookupSubdomains(ctx, target, pageState, cfg.Limit)
+			items, next, hdr, err = api.LookupSubdomains(ctx, target, pageState, cfg.Limit)
 		case cli.ModeCNAME:
-			items, nextPageState, hdr, err = api.LookupCNAME(ctx, target, pageState, cfg.Limit)
+			items, next, hdr, err = api.LookupCNAME(ctx, target, pageState, cfg.Limit)
 		default:
 			return errors.New("internal: unknown query mode")
 		}
@@ -210,18 +285,43 @@ func processTarget(
 			return err
 		}
 
-		// Server-side guidance: if remaining < 5, pause silently for 15 seconds.
-		if hdr.RemainingValid && hdr.Remaining < 5 {
-			time.Sleep(15 * time.Second)
+		// Server-side guidance: back off before the next request when the
+		// quota is running low, honoring context cancellation.
+		if d := thcapi.PauseDuration(hdr); d > 0 {
+			if err := sleepCtx(ctx, d); err != nil {
+				return err
+			}
 		}
 
 		for _, it := range items {
-			out <- it
+			select {
+			case out <- it:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
 		}
 
-		if nextPageState == "" {
+		if next == "" {
 			return nil
 		}
-		pageState = nextPageState
+		pageState = next
 	}
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-time.After(d):
+		return nil
+	}
+}
+
+// apiBaseURL returns the API base, overridable via IP_THC_BASE_URL for tests
+// and for pointing the tool at a mirror.
+func apiBaseURL() string {
+	if v := os.Getenv("IP_THC_BASE_URL"); strings.TrimSpace(v) != "" {
+		return strings.TrimRight(strings.TrimSpace(v), "/")
+	}
+	return "https://ip.thc.org/api/v1"
 }

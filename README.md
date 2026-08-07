@@ -1,6 +1,6 @@
-# ip-thc (v1.0.0-stable)
+# ip-thc (v1.1.0)
 
-A fast, operator-friendly CLI for querying the **ip.thc.org** public intelligence API (dataset advertised as **~5.14 Billion indexed domains**) to perform:
+A fast, operator-friendly CLI for querying the **ip.thc.org** public intelligence API (dataset advertised as **~6.13 Billion indexed domains**) to perform:
 
 * **Reverse DNS** lookups (IP → domains)
 * **Subdomain** enumeration (domain → subdomains)
@@ -46,6 +46,10 @@ When you’re doing recon at scale (red team ops, pentests, bug bounty triage, o
 ## Features
 
 ### Overview
+
+The CLI is built around **subcommands** (one per query mode), each with its own
+`--help`:
+
 ```console
 $ ./ip-thc --help
 
@@ -53,94 +57,97 @@ $ ./ip-thc --help
 |__/                    | $$    | $$
  /$$  /$$$$$$          /$$$$$$  | $$$$$$$   /$$$$$$$
 | $$ /$$__  $$ /$$$$$$|_  $$_/  | $$__  $$ /$$_____/
-| $$| $$  \ $$|______/  | $$    | $$  \ $$| $$      
-| $$| $$  | $$          | $$ /$$| $$  | $$| $$      
+| $$| $$  \ $$|______/  | $$    | $$  \ $$| $$
+| $$| $$  | $$          | $$ /$$| $$  | $$| $$
 | $$| $$$$$$$/          |  $$$$/| $$  | $$|  $$$$$$$
 |__/| $$____/            \___/  |__/  |__/ \_______/
     | $$
     | $$   github.com/haltman-io/ip-thc (Golang version)
-    |__/   [release: v1.0.0-stable]
+    |__/   [release: v1.1.0]
 
  [!] This tool was developed independently. The author has no affiliation with The Hacker's Choice. 
 
-ip-thc (v1.0.0-stable) - ip.thc.org API client (ReverseDNS / Subdomain / CNAME)
+A fast, operator-friendly CLI for querying the ip.thc.org public intelligence
+API (dataset advertised as ~6.13 Billion indexed domains).
 
-USAGE:
-  ip-thc [mode] [targets] [options]
+Run one of the subcommands (reverse-dns, subdomain, cname) and pass targets
+via -t, -L/--target-list, --stdin or positional arguments.
 
-TARGET INPUT:
-  --target <target>           Define a target (repeatable, comma-separated supported)
-  -t <target>
+Usage:
+  ip-thc [flags]
+  ip-thc [command]
 
-  --target-list <file>        File with targets (one per line; repeatable, comma-separated supported)
-  -tL <file>
+Available Commands:
+  cname       CNAME lookup (target domain -> domains pointing to it)
+  help        Help about any command
+  reverse-dns Reverse DNS lookup (IP -> domains)
+  subdomain   Subdomain lookup (domain -> subdomains)
 
-  --stdin                     Enable reading targets from STDIN (pipe) as additional targets
+Flags:
+  -h, --help      help for ip-thc
+  -V, --version   Print version and exit
 
-MODES (select exactly one):
-  --reverse-dns               Reverse DNS lookup (API: POST /api/v1/lookup)
-  -rdns
-
-  --subdomain                 Subdomain lookup (API: POST /api/v1/lookup/subdomains)
-  -sub
-
-  --cname                     CNAME lookup (API: POST /api/v1/lookup/cnames)
-  -cn
-
-OPTIONS:
-  --results <n>               Max results per API request (default: 10)
-  --limit <n>                 Alias for --results
-  -r <n>
-
-  --all                       Auto-pagination until next_page_state is empty
-
-  --threads <n>               Concurrent targets (default: 1)
-  --rate-limit <rps>          Max requests per second (default: 5)
-  -rl <rps>
-
-  --proxy <url>               Proxy URL: http://host:port, https://host:port, socks5://host:port
-  --proxy-auth <user:pass>    Proxy auth: HTTP Basic or SOCKS5 user/pass
-  --no-proxy                  Ignore proxy environment variables
-
-  --insecure                  Disable TLS verification (curl-style)
-  -k
-
-  --output <file>             Save sorted + deduped results to file
-  -o <file>
-
-  --silent                    Print results only (also suppress banner)
-  -s
-
-  --debug                     Verbose debug logs to STDERR
-
-  --timeout <duration>        HTTP timeout (default: 30s). Examples: 30s, 2m
-  --user-agent <ua>           Override User-Agent
-
-NOTES:
-  - Multiple targets are supported:
-      ip-thc -t google.com,twitter.com -sub
-      ip-thc -t google.com -t twitter.com -sub
-      ip-thc -tL targets1.txt,targets2.txt -sub
-  - STDIN is ignored unless --stdin is explicitly provided.
-
-
+Use "ip-thc [command] --help" for more information about a command.
 ```
 
-### Query modes (mutually exclusive)
+```console
+$ ./ip-thc subdomain --help
 
-* `--reverse-dns` / `-rdns` → `POST /api/v1/lookup`
-* `--subdomain` / `-sub` → `POST /api/v1/lookup/subdomains`
-* `--cname` / `-cn` → `POST /api/v1/lookup/cnames`
+Subdomain enumeration against the ip.thc.org dataset.
 
-Exactly **one** mode must be selected.
+Targets are domains; they may come from -t, -L/--target-list, --stdin, or
+positional arguments.
 
-### Target ingestion (3 sources)
+Usage:
+  ip-thc subdomain [targets...] [flags]
+
+Aliases:
+  subdomain, sub
+
+Flags:
+      --all                       Auto-pagination until next_page_state is empty
+      --debug                     Verbose debug logs to STDERR
+  -h, --help                      help for subdomain
+  -k, --insecure                  Disable TLS verification (curl-style)
+      --jsonl                     Print results as JSON lines (full metadata, not just domain)
+      --limit int                 Alias for --results (default 10)
+      --no-proxy                  Ignore proxy environment variables
+  -o, --output string             Save sorted + deduped results to file
+      --proxy string              Proxy URL: http://host:port, https://host:port, socks5://host:port
+      --proxy-auth string         Proxy auth: HTTP Basic or SOCKS5 user/pass
+      --rate-limit float          Max requests per second (default 5)
+  -r, --results int               Max results per API request (default 10)
+      --retries int               HTTP retries on transient errors/429/5xx (0 disables) (default 3)
+  -s, --silent                    Print results only (also suppress banner)
+      --stdin                     Read targets from STDIN (pipe) as additional targets
+  -t, --target stringArray        Define a target (repeatable, comma-separated supported)
+  -L, --target-list stringArray   File with targets (one per line; repeatable, comma-separated supported)
+      --threads int               Concurrent targets (default 1)
+      --timeout duration          HTTP timeout (default: 30s). Examples: 30s, 2m (default 30s)
+      --user-agent string         Override User-Agent (default "ip-thc/v1.1.0")
+```
+
+The `reverse-dns` and `cname` subcommands accept the same flags.
+
+### Subcommands
+
+* `ip-thc reverse-dns` (alias `rdns`) → `POST /api/v1/lookup`
+* `ip-thc subdomain` (alias `sub`) → `POST /api/v1/lookup/subdomains`
+* `ip-thc cname` (alias `cn`) → `POST /api/v1/lookup/cnames`
+
+### Target ingestion (3 sources + positional)
 
 * `--target` / `-t` (repeatable, supports comma-separated lists)
-* `--target-list` / `-tL` (repeatable, supports comma-separated file paths; one target per line)
+* `--target-list` / `-L` (repeatable, supports comma-separated file paths; one target per line)
 * `--stdin` (explicitly enables reading piped targets from STDIN)
+* **positional arguments**: `ip-thc subdomain example.com`
 
 STDIN is **ignored unless** `--stdin` is explicitly provided.
+
+Targets are **normalized** automatically: schemes (`https://`), trailing slashes
+and trailing dots are stripped, casing is lowered, and duplicates are collapsed.
+In `reverse-dns` mode the target must be a valid IP address (the CLI refuses
+to start otherwise), so no API calls are wasted.
 
 ### Pagination (auto-scroll)
 
@@ -150,15 +157,21 @@ STDIN is **ignored unless** `--stdin` is explicitly provided.
 ### Operational controls
 
 * `--threads` controls concurrency across targets
-* `--rate-limit` controls max requests per second (global limiter shared by all workers)
-* Response header handling:
-
-  * If `X-Ratelimit-Remaining < 5`, the tool pauses silently for **15 seconds** to avoid hard throttling
+* `--rate-limit` controls max requests per second (global **token-bucket** limiter shared by all workers, so the exact RPS holds at scale)
+* `--retries` (default 3) retries transient failures with exponential backoff + jitter:
+  * network errors, HTTP `408`, `429`, and `5xx`
+  * honors the server's `Retry-After` header
+  * disabled with `--retries 0`
+* Server-side rate guidance (response headers):
+  * `X-Ratelimit-Remaining < 5` → silent 15s pause
+  * `X-Ratelimit-Remaining == 0` → silent 30s pause
 
 ### Output
 
-* Default prints **one result per line**
-* `--output/-o` saves **sorted + deduplicated** results to a file
+* Default prints **one result per line** (streamed as pages arrive)
+* `--jsonl` prints full records as JSON lines (domain + apex/country/city/ASN/TLD/org/last-seen when the API provides them) — ideal for piping into downstream tooling
+* `--output/-o` saves **sorted + deduplicated** results to a file (plain lines or JSONL with `--jsonl`)
+* A run summary (targets / ok / errors / results / elapsed) is printed to **STDERR**, so stdout stays clean for piping
 
 ### Proxy / TLS options
 
@@ -175,6 +188,10 @@ STDIN is **ignored unless** `--stdin` is explicitly provided.
 
 * `--silent/-s` suppresses the banner and prints only results (no decorations)
 
+### Version
+
+* `--version/-V` prints the version and exits (no banner, script-friendly)
+
 ### Hidden easter egg
 
 * `--thc` prints a greets message and exits (not listed in help)
@@ -186,6 +203,15 @@ STDIN is **ignored unless** `--stdin` is explicitly provided.
 * Reverse DNS lookup: `https://ip.thc.org/docs/API/reverse-dns-lookup`
 * Subdomain lookup: `https://ip.thc.org/docs/API/subdomain-lookup`
 * CNAME lookup: `https://ip.thc.org/docs/API/cname-lookup`
+
+---
+
+## Environment variables
+
+| Variable | Purpose |
+| --- | --- |
+| `IP_THC_BASE_URL` | Override the API base URL (default `https://ip.thc.org/api/v1`) — useful for mirrors/tests |
+| `HTTP_PROXY` / `HTTPS_PROXY` / `ALL_PROXY` | Honored unless `--no-proxy` is set |
 
 ---
 
@@ -204,8 +230,8 @@ STDIN is **ignored unless** `--stdin` is explicitly provided.
 git clone https://github.com/haltman-io/ip-thc.git
 cd ip-thc
 
-go mod download
-go build -o ./ip-thc ./cmd/ip-thc
+make build   # builds ./ip-thc (or: go build -o ./ip-thc ./cmd/ip-thc)
+make test    # runs the test suite (with -race)
 ```
 
 Run:
@@ -260,43 +286,52 @@ export PATH="${GOBIN:-$HOME/go/bin}:$PATH"
 ### Help
 
 ```bash
-ip-thc --help
+ip-thc --help          # root help + subcommand list
+ip-thc subdomain --help   # per-subcommand help
+ip-thc help cname         # or: ip-thc cname -h
 ```
+
+### Flag shorthand notes
+
+* `--target-list` shorthand is now `-L` (pflag supports single-char shorthands only; `-tL` no longer exists)
+* `--rate-limit` has no shorthand (`-rl` removed); use the long flag
+* Targets can also be passed as **positional arguments**: `ip-thc subdomain example.com`
+* Subcommand aliases: `rdns`, `sub`, `cn`
 
 ### Reverse DNS (IP → domains)
 
 ```bash
-ip-thc -rdns -t 1.1.1.1
+ip-thc reverse-dns -t 1.1.1.1
 ```
 
 All pages:
 
 ```bash
-ip-thc -rdns -t 1.1.1.1 --all
+ip-thc reverse-dns -t 1.1.1.1 --all
 ```
 
 ### Subdomains (domain → subdomains)
 
 ```bash
-ip-thc -sub -t example.com
+ip-thc subdomain -t example.com
 ```
 
 Multiple targets (comma-separated):
 
 ```bash
-ip-thc -sub -t google.com,twitter.com
+ip-thc subdomain -t google.com,twitter.com
 ```
 
 Multiple targets (repeat flag):
 
 ```bash
-ip-thc -sub -t google.com -t twitter.com
+ip-thc subdomain -t google.com -t twitter.com
 ```
 
 ### CNAME lookup (target domain → domains pointing to it)
 
 ```bash
-ip-thc -cn -t github.io
+ip-thc cname -t github.io
 ```
 
 ---
@@ -306,19 +341,19 @@ ip-thc -cn -t github.io
 Single list:
 
 ```bash
-ip-thc -sub -tL targets.txt
+ip-thc subdomain -L targets.txt
 ```
 
 Multiple files:
 
 ```bash
-ip-thc -sub -tL targets1.txt -tL targets2.txt
+ip-thc subdomain -L targets1.txt -L targets2.txt
 ```
 
 Multiple files (comma-separated):
 
 ```bash
-ip-thc -sub -tL targets1.txt,targets2.txt
+ip-thc subdomain -L targets1.txt,targets2.txt
 ```
 
 ---
@@ -328,13 +363,13 @@ ip-thc -sub -tL targets1.txt,targets2.txt
 STDIN must be explicitly enabled:
 
 ```bash
-cat targets.txt | ip-thc --stdin -sub
+cat targets.txt | ip-thc subdomain --stdin
 ```
 
 Pipeline + extra targets combined:
 
 ```bash
-cat targets.txt | ip-thc --stdin -sub -t example.com
+cat targets.txt | ip-thc subdomain --stdin -t example.com
 ```
 
 ---
@@ -342,10 +377,30 @@ cat targets.txt | ip-thc --stdin -sub -t example.com
 ## Output to file (sorted + deduped)
 
 ```bash
-ip-thc -sub -t example.com --all -o subdomains.txt
+ip-thc subdomain -t example.com --all -o subdomains.txt
 ```
 
 The file will contain unique entries, sorted lexicographically.
+
+---
+
+## Output as JSON lines (full metadata)
+
+```bash
+ip-thc reverse-dns -t 1.1.1.1 --all --jsonl
+```
+
+Each line is a JSON object, e.g.:
+
+```json
+{"domain":"one.example.com","apex_domain":"example.com","country":"US","city":"...","asn":"AS13335","tld":"com","organization":"...","last_seen_on":"2026-01-01"}
+```
+
+Pipe straight into downstream tooling:
+
+```bash
+ip-thc reverse-dns -t 1.1.1.1 --jsonl | jq -r .domain
+```
 
 ---
 
@@ -360,7 +415,16 @@ Default:
 Tune it:
 
 ```bash
-ip-thc -sub -t example.com --rate-limit 2
+ip-thc subdomain -t example.com --rate-limit 2
+```
+
+### Transient-error retries
+
+Default: `--retries 3` with exponential backoff + jitter (up to 30s per retry),
+honoring the server's `Retry-After` header. Disable for strict one-shot behavior:
+
+```bash
+ip-thc subdomain -t example.com --retries 0
 ```
 
 ### Server hints
@@ -369,7 +433,7 @@ If the server sends:
 
 * `X-Ratelimit-Remaining < 5`
 
-`ip-thc` will pause silently for **15 seconds** to reduce the chance of hitting hard limits.
+`ip-thc` will pause silently for **15 seconds** to reduce the chance of hitting hard limits (30 seconds when the quota is exhausted).
 
 > You should still use conservative settings when running at scale. Don’t abuse public services.
 
@@ -380,31 +444,31 @@ If the server sends:
 ### HTTP proxy (no auth)
 
 ```bash
-ip-thc -sub -t example.com --proxy http://127.0.0.1:8080
+ip-thc subdomain -t example.com --proxy http://127.0.0.1:8080
 ```
 
 ### HTTP proxy with auth
 
 ```bash
-ip-thc -sub -t example.com --proxy http://127.0.0.1:8080 --proxy-auth user:pass
+ip-thc subdomain -t example.com --proxy http://127.0.0.1:8080 --proxy-auth user:pass
 ```
 
 ### SOCKS5 proxy
 
 ```bash
-ip-thc -sub -t example.com --proxy socks5://127.0.0.1:9050
+ip-thc subdomain -t example.com --proxy socks5://127.0.0.1:9050
 ```
 
 ### SOCKS5 proxy with auth
 
 ```bash
-ip-thc -sub -t example.com --proxy socks5://127.0.0.1:9050 --proxy-auth user:pass
+ip-thc subdomain -t example.com --proxy socks5://127.0.0.1:9050 --proxy-auth user:pass
 ```
 
 ### Ignore proxy environment variables
 
 ```bash
-ip-thc -sub -t example.com --proxy http://127.0.0.1:8080 --no-proxy
+ip-thc subdomain -t example.com --proxy http://127.0.0.1:8080 --no-proxy
 ```
 
 ---
@@ -414,7 +478,7 @@ ip-thc -sub -t example.com --proxy http://127.0.0.1:8080 --no-proxy
 Disable TLS verification (curl `-k` style):
 
 ```bash
-ip-thc -sub -t example.com -k
+ip-thc subdomain -t example.com -k
 ```
 
 Use only when you fully understand the risk (MITM visibility, etc.).
@@ -426,7 +490,7 @@ Use only when you fully understand the risk (MITM visibility, etc.).
 Enable debug logs to STDERR:
 
 ```bash
-ip-thc -sub -t example.com --debug
+ip-thc subdomain -t example.com --debug
 ```
 
 Debug includes:

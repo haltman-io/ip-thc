@@ -1,5 +1,19 @@
 package thcapi
 
+// ResultItem is a normalized domain result carried through the pipeline.
+// For reverse-DNS and subdomain lookups the metadata fields are populated; for
+// CNAME lookups only Domain is set (the API returns plain strings).
+type ResultItem struct {
+	Domain       string `json:"domain"`
+	ApexDomain   string `json:"apex_domain,omitempty"`
+	Country      string `json:"country,omitempty"`
+	City         string `json:"city,omitempty"`
+	ASN          string `json:"asn,omitempty"`
+	TLD          string `json:"tld,omitempty"`
+	Organization string `json:"organization,omitempty"`
+	LastSeenOn   string `json:"last_seen_on,omitempty"`
+}
+
 type ReverseDNSRequest struct {
 	IPAddress string `json:"ip_address"`
 	PageState string `json:"page_state"`

@@ -21,6 +21,9 @@ type HTTPClientOptions struct {
 	NoProxyEnv   bool
 	InsecureTLS  bool
 	Timeout      time.Duration
+	MaxRetries   int
+	MinBackoff   time.Duration
+	MaxBackoff   time.Duration
 	Debug        bool
 	DebugPrinter func(format string, a ...any)
 }
@@ -32,8 +35,12 @@ func NewHTTPClient(opt HTTPClientOptions) (*http.Client, error) {
 			Timeout:   15 * time.Second,
 			KeepAlive: 30 * time.Second,
 		}).DialContext,
-		TLSHandshakeTimeout: 10 * time.Second,
-		ForceAttemptHTTP2:   true,
+		ForceAttemptHTTP2:     true,
+		MaxIdleConns:          100,
+		MaxIdleConnsPerHost:   100,
+		IdleConnTimeout:       90 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ExpectContinueTimeout: 1 * time.Second,
 	}
 
 	if opt.NoProxyEnv {
@@ -49,50 +56,63 @@ func NewHTTPClient(opt HTTPClientOptions) (*http.Client, error) {
 		timeout = 30 * time.Second
 	}
 
-	// If a custom proxy is provided, it overrides env.
-	if strings.TrimSpace(opt.ProxyURL) != "" {
-		u, err := url.Parse(opt.ProxyURL)
+	var rt http.RoundTripper = tr
+
+	// A custom proxy overrides env proxies.
+	if p := strings.TrimSpace(opt.ProxyURL); p != "" {
+		u, err := url.Parse(p)
 		if err != nil {
 			return nil, fmt.Errorf("invalid --proxy url: %w", err)
 		}
 
-		scheme := strings.ToLower(u.Scheme)
-		switch scheme {
+		switch strings.ToLower(u.Scheme) {
 		case "http", "https":
 			applyProxyAuthToURL(u, opt.ProxyAuth)
 			tr.Proxy = http.ProxyURL(u)
-
-			// Add Proxy-Authorization header if needed.
-			return &http.Client{
-				Transport: &proxyAuthRoundTripper{
-					base: tr,
-					auth: opt.ProxyAuth,
-				},
-				Timeout: timeout,
-			}, nil
-
+			if strings.TrimSpace(opt.ProxyAuth) != "" {
+				rt = &proxyAuthRoundTripper{base: rt, auth: opt.ProxyAuth}
+			}
 		case "socks5", "socks5h":
 			dialer, err := socks5Dialer(u, opt.ProxyAuth)
 			if err != nil {
 				return nil, err
 			}
-
 			tr.Proxy = nil
-			tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
-				// proxy.Dialer does not support context; best effort.
-				_ = ctx
-				return dialer.Dial(network, addr)
-			}
-
+			tr.DialContext = socks5DialContext(dialer)
 		default:
 			return nil, fmt.Errorf("unsupported proxy scheme: %q (supported: http, https, socks5)", u.Scheme)
 		}
 	}
 
+	if opt.MaxRetries > 0 {
+		rt = NewRetryRoundTripper(rt, RetryPolicy{
+			MaxRetries: opt.MaxRetries,
+			MinBackoff: opt.MinBackoff,
+			MaxBackoff: opt.MaxBackoff,
+			OnRetry: func(attempt int, req *http.Request, err error, backoff time.Duration) {
+				if opt.Debug && opt.DebugPrinter != nil {
+					opt.DebugPrinter("[DBG] retry=%d url=%s backoff=%s err=%v\n", attempt, req.URL, backoff, err)
+				}
+			},
+		})
+	}
+
 	return &http.Client{
-		Transport: tr,
+		Transport: rt,
 		Timeout:   timeout,
 	}, nil
+}
+
+// socks5DialContext adapts a x/net/proxy Dialer (context-free) to a
+// context-aware DialContext, using the optional ContextDialer when available.
+func socks5DialContext(d proxy.Dialer) func(ctx context.Context, network, addr string) (net.Conn, error) {
+	if cd, ok := d.(proxy.ContextDialer); ok {
+		return cd.DialContext
+	}
+	return func(ctx context.Context, network, addr string) (net.Conn, error) {
+		_ = ctx // best effort: proxy.Dialer has no context
+		return d.Dial(network, addr)
+	}
 }
 
 type proxyAuthRoundTripper struct {
