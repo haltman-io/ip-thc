@@ -10,19 +10,39 @@ A fast, operator-friendly CLI for querying the **ip.thc.org** public intelligenc
 
 ---
 
-## Screenshot / Demo
+## Demo
 
-![Basic run](docs/screenshots/basic-run.png)
+### Subdomain lookup
 
-![Subdomain](docs/screenshots/subdomain.png)
+```console
+$ ip-thc subdomain example.com -s
 
-![Reverse DNS](docs/screenshots/reverse-dns.png)
+example.com
+www.example.com
+1.example.com
+mail.example.com
+*.example.com
+```
 
-![CNAME](docs/screenshots/cname.png)
+### Reverse DNS lookup
 
-![Example with automatic pagination](docs/screenshots/example-pagination.png)
+```console
+$ ip-thc reverse-dns 1.1.1.1 -s
 
-![Debug mode](docs/screenshots/example-debug.png)
+example.com
+```
+
+### CNAME lookup
+
+```console
+$ ip-thc cname github.io -s
+
+shuaxin.011330.xyz
+266.icu
+book.72moc.com
+music.72moc.com
+photos.72moc.com
+```
 
 ---
 

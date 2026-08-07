@@ -23,8 +23,6 @@ const bannerTpl = `
     | $$                                            
     | $$   github.com/haltman-io/ip-thc (Golang version)
     |__/   [release: %s]
-
- [!] This tool was developed independently. The author has no affiliation with The Hacker's Choice. 
 `
 
 func main() {
